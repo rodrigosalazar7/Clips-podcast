@@ -26,7 +26,7 @@
     font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
     padding:20px 16px 80px;
   }
-  .wrap{max-width:980px;margin:0 auto}
+  .wrap{max-width:1240px;margin:0 auto}
 
   header{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;margin-bottom:16px}
   h1{font-size:22px;margin:0;letter-spacing:-.02em}
@@ -108,6 +108,33 @@
   .empty{padding:32px 16px;text-align:center;color:var(--dim);font-size:14px}
   .under{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 
+  /* Columna de notas */
+  .main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px;align-items:start}
+  .notes{
+    position:sticky;top:16px;
+    border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);
+    padding:14px;display:flex;flex-direction:column;gap:10px;
+  }
+  .notes.ping{animation:ping 1.6s ease-out}
+  @keyframes ping{
+    0%{border-color:var(--ok);box-shadow:0 0 0 4px #31c48d22}
+    100%{border-color:var(--line);box-shadow:none}
+  }
+  .notes-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px;font-weight:600}
+  .notes-head b{color:var(--accent);font-weight:600}
+  .notes-live{font-size:11px;color:var(--ok);font-weight:500;white-space:nowrap}
+  .notes textarea{
+    min-height:340px;resize:vertical;
+    font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  .notes-foot{font-size:11px;color:var(--dim)}
+
+  @media(max-width:900px){
+    .main{grid-template-columns:1fr}
+    .notes{position:static}
+    .notes textarea{min-height:180px}
+  }
+
   .card{margin-top:14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:16px;display:none}
   .card.open{display:block}
   .card h3{margin:0 0 10px;font-size:15px}
@@ -162,20 +189,33 @@
     <div class="pct" id="pct">0 / 0</div>
   </div>
 
-  <div class="table-scroll">
-    <table>
-      <thead><tr><th>Minuta</th><th>Tema</th><th>¿Ya está?</th></tr></thead>
-      <tbody id="tbody"></tbody>
-    </table>
-    <div class="empty" id="empty" style="display:none">
-      Todavía no hay temas en este capítulo.<br>Usa <b>＋ Pegar minuta</b> y pega el texto tal cual.
-    </div>
-  </div>
+  <div class="main">
+    <div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Minuta</th><th>Tema</th><th>¿Ya está?</th></tr></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+        <div class="empty" id="empty" style="display:none">
+          Todavía no hay temas en este capítulo.<br>Usa <b>＋ Pegar minuta</b> y pega el texto tal cual.
+        </div>
+      </div>
 
-  <div class="under">
-    <button id="btnRow">＋ Agregar fila</button>
-    <button id="btnRename" class="ghost">✎ Renombrar capítulo</button>
-    <button id="btnDelTab" class="ghost">🗑 Borrar capítulo</button>
+      <div class="under">
+        <button id="btnRow">＋ Agregar fila</button>
+        <button id="btnRename" class="ghost">✎ Renombrar capítulo</button>
+        <button id="btnDelTab" class="ghost">🗑 Borrar capítulo</button>
+      </div>
+    </div>
+
+    <aside class="notes" id="notesBox">
+      <div class="notes-head">
+        <span>📌 Notas <b id="notesTab"></b></span>
+        <span class="notes-live" id="notesWho"></span>
+      </div>
+      <textarea id="notas" placeholder="Avisos, pendientes, cosas del clip…&#10;&#10;Ej: el clip de 31:50 lo corto vertical&#10;falta el audio del minuto 42&#10;este va con subtítulos"></textarea>
+      <div class="notes-foot" id="notesFoot">Lo que escribas aquí lo ve el otro al instante.</div>
+    </aside>
   </div>
 
   <!-- Pegar minuta -->
@@ -327,6 +367,9 @@ function normalize(v){
   s.tabs = toArr(v && v.tabs).map(t=>({
     id: t.id || uid(),
     name: t.name || 'Capítulo',
+    notas: t.notas || '',
+    notasBy: t.notasBy || '',
+    notasAt: t.notasAt || 0,
     rows: toArr(t.rows).map(r=>({
       id: r.id || uid(), t: r.t || '', tema: r.tema || '',
       done: !!r.done, by: r.by || ''
@@ -575,12 +618,54 @@ function render(){
   document.getElementById('peopleList').textContent = state.people.join(' · ');
   document.getElementById('whoName').textContent = me || '¿Quién eres?';
 
+  renderNotes(tab);
+
   // restaurar foco
   if(focus){
     const el = document.querySelector('[data-rid="'+focus.rid+'"][data-f="'+focus.f+'"]');
     if(el){ el.focus(); try{ el.setSelectionRange(focus.s, focus.s) }catch(e){} }
   }
 }
+
+/* ======================= notas compartidas ======================= */
+const notesSeen = {};
+
+function renderNotes(tab){
+  const ta   = document.getElementById('notas');
+  const box  = document.getElementById('notesBox');
+  const txt  = tab.notas || '';
+  const mio  = document.activeElement === ta;
+
+  document.getElementById('notesTab').textContent = '· ' + tab.name;
+
+  // no piso lo que estás escribiendo
+  if(!mio && ta.value !== txt) ta.value = txt;
+
+  // parpadeo cuando el cambio vino del otro
+  const antes = notesSeen[tab.id];
+  if(antes !== undefined && antes !== txt && !mio){
+    box.classList.remove('ping'); void box.offsetWidth; box.classList.add('ping');
+  }
+  notesSeen[tab.id] = txt;
+
+  const who = document.getElementById('notesWho');
+  who.textContent = (tab.notasBy && tab.notasBy !== me) ? '✎ ' + tab.notasBy : '';
+
+  const foot = document.getElementById('notesFoot');
+  foot.textContent = tab.notasAt
+    ? 'Última edición: ' + (tab.notasBy || 'alguien') + ' · ' + new Date(tab.notasAt).toLocaleString('es-MX',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+    : 'Lo que escribas aquí lo ve el otro al instante.';
+}
+
+document.getElementById('notas').oninput = function(){
+  const tab = state.tabs[active];
+  tab.notas   = this.value;
+  tab.notasBy = me || '';
+  tab.notasAt = Date.now();
+  notesSeen[tab.id] = tab.notas;
+  push();
+  renderNotes(tab);
+};
 
 /* ======================= acciones ======================= */
 function askMe(){
@@ -596,7 +681,8 @@ document.getElementById('whoBtn').onclick = askMe;
 function newTab(text){
   const n = prompt('Nombre del capítulo:', 'Podcast ' + (31 + state.tabs.length));
   if(n === null) return;
-  state.tabs.push({id:uid(), name:(n.trim()||'Nuevo'), rows: typeof text === 'string' ? parse(text) : []});
+  state.tabs.push({id:uid(), name:(n.trim()||'Nuevo'), notas:'', notasBy:'', notasAt:0,
+                   rows: typeof text === 'string' ? parse(text) : []});
   active = state.tabs.length - 1;
   push(); render();
 }
